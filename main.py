@@ -95,16 +95,19 @@ active_sources = {}
 # SUBSCRIPTIONS (file JSON)
 # =========================================================
 
-# Format file: {"next_id": 3, "items": [{"id": 1, "pattern": "..."}]}
+# Format file: {"items": [{"id": "anito-1", "pattern": "..."}]}
 
 @dataclass(slots=True)
 class Subscription:
+    source: str
     pattern: str
     regex: re.Pattern
 
 
-subscriptions: dict[int, Subscription] = {}
-next_sub_id = 1
+subscriptions: dict[str, Subscription] = {}
+next_sub_ids = {"anitosho": 1, "cijanepoi": 1}
+SOURCE_ID_PREFIXES = {"anitosho": "anito", "cijanepoi": "cija"}
+LEGACY_SOURCE = "anitosho"
 
 # Format literal ala JavaScript: /pattern/flags (mis. /^\[ASW\].*/gim).
 JS_REGEX_LITERAL = re.compile(r"^/(.+)/([a-z]*)$", re.DOTALL)
@@ -132,7 +135,7 @@ def compile_pattern(pattern: str) -> re.Pattern:
 
 def save_subscriptions() -> None:
     data = {
-        "next_id": next_sub_id,
+        "next_ids": next_sub_ids,
         "items": [
             {"id": sub_id, "pattern": sub.pattern}
             for sub_id, sub in subscriptions.items()
@@ -140,37 +143,61 @@ def save_subscriptions() -> None:
     }
 
     tmp_path = f"{SUBSCRIPTIONS_FILE}.tmp"
-
     with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
-
     os.replace(tmp_path, SUBSCRIPTIONS_FILE)
 
 
-def _add_subscription(pattern: str, regex: re.Pattern, sub_id: int | None = None) -> int:
-    global next_sub_id
+def _subscription_id(source: str, sequence: int) -> str:
+    try:
+        prefix = SOURCE_ID_PREFIXES[source]
+    except KeyError as exc:
+        raise ValueError(f"Source langganan tidak dikenal: {source}") from exc
+    return f"{prefix}-{sequence}"
 
+
+def _parse_subscription_id(subscription_id: str) -> tuple[str, str] | None:
+    prefix, separator, sequence = subscription_id.partition("-")
+    if not separator or not sequence.isdigit():
+        return None
+    source = next(
+        (name for name, known_prefix in SOURCE_ID_PREFIXES.items() if known_prefix == prefix.lower()),
+        None,
+    )
+    return (source, sequence) if source else None
+
+
+def _add_subscription(
+    source: str,
+    pattern: str,
+    regex: re.Pattern,
+    sub_id: str | None = None,
+) -> str:
+    if source not in SOURCE_ID_PREFIXES:
+        raise ValueError(f"Source langganan tidak dikenal: {source}")
     if sub_id is None:
-        sub_id = next_sub_id
+        sub_id = _subscription_id(source, next_sub_ids.setdefault(source, 1))
+    parsed = _parse_subscription_id(sub_id)
+    if not parsed or parsed[0] != source:
+        raise ValueError(f"ID langganan tidak cocok dengan source {source}: {sub_id}")
 
-    subscriptions[sub_id] = Subscription(pattern, regex)
-    next_sub_id = max(next_sub_id, sub_id + 1)
-
+    sequence = int(parsed[1])
+    subscriptions[sub_id] = Subscription(source, pattern, regex)
+    next_sub_ids[source] = max(next_sub_ids.setdefault(source, 1), sequence + 1)
     return sub_id
 
 
 def load_subscriptions() -> None:
-    global next_sub_id
-
     subscriptions.clear()
-    next_sub_id = 1
+    next_sub_ids.clear()
+    next_sub_ids.update({"anitosho": 1, "cijanepoi": 1})
 
     if not os.path.exists(SUBSCRIPTIONS_FILE):
         if REGEX_PATTERN:
             try:
-                _add_subscription(REGEX_PATTERN, compile_pattern(REGEX_PATTERN))
+                _add_subscription(LEGACY_SOURCE, REGEX_PATTERN, compile_pattern(REGEX_PATTERN))
                 save_subscriptions()
-            except re.error as exc:
+            except (re.error, ValueError) as exc:
                 log.error("RELEASE_REGEX tidak valid: %r (%s)", REGEX_PATTERN, exc)
         return
 
@@ -181,100 +208,135 @@ def load_subscriptions() -> None:
         log.error("Gagal membaca %s: %r", SUBSCRIPTIONS_FILE, exc)
         return
 
-    is_legacy = isinstance(data, list)
-
-    if is_legacy:
-        items = [{"id": None, "pattern": p} for p in data]
+    migrated = False
+    if isinstance(data, list):
+        entries = [{"id": None, "source": LEGACY_SOURCE, "pattern": pattern} for pattern in data]
+        migrated = True
+    elif "sources" in data:
+        entries = []
+        for source, source_data in data.get("sources", {}).items():
+            for item in source_data.get("items", []):
+                old_id = item.get("id")
+                if isinstance(old_id, int) or (isinstance(old_id, str) and old_id.isdigit()):
+                    old_id = _subscription_id(source, int(old_id))
+                entries.append({**item, "id": old_id, "source": source})
+                if isinstance(old_id, str):
+                    parsed = _parse_subscription_id(old_id)
+                    if parsed:
+                        next_sub_ids[parsed[0]] = max(next_sub_ids[parsed[0]], int(parsed[1]) + 1)
+        migrated = True
+    elif "items" in data:
+        entries = []
+        for item in data.get("items", []):
+            old_id = item.get("id")
+            source = LEGACY_SOURCE
+            if isinstance(old_id, str) and _parse_subscription_id(old_id):
+                source = _parse_subscription_id(old_id)[0]
+            elif isinstance(old_id, int) or (isinstance(old_id, str) and old_id.isdigit()):
+                old_id = _subscription_id(source, int(old_id))
+            entries.append({**item, "id": old_id, "source": source})
+        old_next = data.get("next_id", 1)
+        if isinstance(old_next, int) and old_next > 1:
+            next_sub_ids[LEGACY_SOURCE] = old_next
+        if isinstance(data.get("next_ids"), dict):
+            next_sub_ids.update(data["next_ids"])
+        migrated = True
     else:
-        items = data.get("items", [])
-        next_sub_id = int(data.get("next_id", 1))
+        entries = []
+        migrated = True
 
-    for item in items:
+    for item in entries:
+        source = item.get("source", LEGACY_SOURCE)
         pattern = item.get("pattern", "")
-
         try:
-            _add_subscription(pattern, compile_pattern(pattern), item.get("id"))
-        except (re.error, TypeError) as exc:
-            log.warning("Regex tidak valid dilewati: %r (%s)", pattern, exc)
+            _add_subscription(source, pattern, compile_pattern(pattern), item.get("id"))
+        except (re.error, TypeError, ValueError) as exc:
+            log.warning("Langganan dilewati (%s, %r): %s", source, pattern, exc)
 
-    if is_legacy:
+    if migrated:
         save_subscriptions()
 
-    log.info("%d langganan dimuat", len(subscriptions))
+    counts = {
+        source: sum(1 for sub in subscriptions.values() if sub.source == source)
+        for source in SOURCE_ID_PREFIXES
+    }
+    log.info("Jumlah langganan per source: %s", counts)
 
 
-def is_subscribed(title: str) -> bool:
-    return any(sub.regex.search(title) for sub in subscriptions.values())
+def is_subscribed(source: str, title: str) -> bool:
+    return any(
+        sub.source == source and sub.regex.search(title)
+        for sub in subscriptions.values()
+    )
 
 
-def find_subscription_id(pattern: str) -> int | None:
-    for sub_id, sub in subscriptions.items():
-        if sub.pattern == pattern:
-            return sub_id
+def parse_source_argument(arg: str, default: str | None = None) -> tuple[str | None, str]:
+    """Parse optional --<source> prefix while preserving the remaining regex."""
+    if not arg.startswith("--"):
+        return default, arg.strip()
+    parts = arg.split(maxsplit=1)
+    source = parts[0][2:].lower()
+    if source not in SOURCE_ID_PREFIXES:
+        return None, ""
+    return source, parts[1].strip() if len(parts) > 1 else ""
 
+
+def find_subscription_id(source: str, pattern: str) -> str | None:
+    for subscription_id, sub in subscriptions.items():
+        if sub.source == source and sub.pattern == pattern:
+            return subscription_id
     return None
 
 
-def subscribe(pattern: str) -> str:
-    existing = find_subscription_id(pattern)
-
+def subscribe(source: str, pattern: str) -> str:
+    existing = find_subscription_id(source, pattern)
     if existing is not None:
-        return f"Regex sudah terdaftar dengan ID {existing}."
-
+        return f"Regex sudah terdaftar di {source} dengan ID {existing}."
     try:
         regex = compile_pattern(pattern)
-    except re.error as exc:
-        return f"Regex tidak valid: {exc}"
-
-    sub_id = _add_subscription(pattern, regex)
+        sub_id = _add_subscription(source, pattern, regex)
+    except (re.error, ValueError) as exc:
+        return f"Regex tidak valid atau source tidak dikenal: {exc}"
 
     try:
         save_subscriptions()
-        promote_matching_ignored()
+        promote_matching_ignored(source)
     except (OSError, sqlite3.Error) as exc:
         log.exception("[SUB] Gagal menyimpan langganan")
         return f"Subscribe tersimpan di memori, tapi gagal disimpan: {exc}"
-
-    return f"Berhasil subscribe (ID {sub_id}): {pattern}"
+    return f"Berhasil subscribe ({source}, ID {sub_id}): {pattern}"
 
 
 def unsubscribe(arg: str) -> str:
-    """
-    arg berupa ID (angka) atau regex persis.
-    ID diprioritaskan jika arg berupa angka dan ID tersebut ada.
-    """
-    sub_id = int(arg) if arg.isdigit() and int(arg) in subscriptions else None
-
-    if sub_id is None:
-        sub_id = find_subscription_id(arg)
-
-    if sub_id is None:
-        return "Langganan tidak ditemukan."
-
-    pattern = subscriptions.pop(sub_id).pattern
-
+    parsed = _parse_subscription_id(arg.strip())
+    if not parsed:
+        return "ID tidak valid. Gunakan ID dari /listsubs, misalnya anito-1 atau cija-1."
+    source, sequence = parsed
+    subscription_id = f"{SOURCE_ID_PREFIXES[source]}-{sequence}"
+    sub = subscriptions.pop(subscription_id, None)
+    if sub is None:
+        return f"Langganan {subscription_id} tidak ditemukan."
     try:
         save_subscriptions()
     except OSError as exc:
+        subscriptions[subscription_id] = sub
         log.exception("[SUB] Gagal menyimpan langganan")
-        return f"Unsubscribe berlaku di memori, tapi gagal disimpan: {exc}"
-
-    return f"Berhasil unsubscribe (ID {sub_id}): {pattern}"
+        return f"Gagal menyimpan unsubscribe: {exc}"
+    return f"Berhasil unsubscribe ({source}, ID {subscription_id}): {sub.pattern}"
 
 
 def build_listsubs_text() -> str:
     if not subscriptions:
-        return "Belum ada langganan.\nGunakan: /subscribe <regex>"
-
+        return "Belum ada langganan.\nGunakan: /subscribe [--anitosho|--cijanepoi] <regex>"
     lines = ["*Daftar langganan:*", ""]
-    lines += [f"{sub_id}. {sub.pattern}" for sub_id, sub in subscriptions.items()]
-    lines += ["", "Hapus: /unsubscribe <id>"]
-
+    for subscription_id, sub in subscriptions.items():
+        lines.append(f"{subscription_id} [{sub.source}]. {sub.pattern}")
+    lines.extend(["", "Hapus: /unsubscribe <id>"])
     return "\n".join(lines)
 
 
 def build_unsubscribe_menu() -> ButtonMessage:
-    """Pesan interaktif single_select; tiap baris memicu /unsubscribe <id>."""
+    """Menu unsubscribe dengan ID global ber-prefix source."""
     menu = (
         ButtonMessage()
         .set_title("Unsubscribe")
@@ -283,16 +345,12 @@ def build_unsubscribe_menu() -> ButtonMessage:
         .add_selection("Pilih Langganan")
         .add_section("Daftar regex")
     )
-
-    for sub_id, sub in subscriptions.items():
-        pattern = sub.pattern
-
+    for subscription_id, sub in subscriptions.items():
         menu.add_row(
-            title=f"ID {sub_id}",
-            description=pattern if len(pattern) <= 72 else pattern[:69] + "...",
-            id=f"/unsubscribe {sub_id}",
+            title=f"{subscription_id} ({sub.source})",
+            description=sub.pattern if len(sub.pattern) <= 72 else sub.pattern[:69] + "...",
+            id=f"/unsubscribe {subscription_id}",
         )
-
     return menu
 
 
@@ -444,28 +502,33 @@ def expire_old_pending() -> int:
         return cur.rowcount
 
 
-def promote_matching_ignored() -> int:
-    """
-    Ubah status 'ignored' menjadi 'pending' jika judulnya cocok
-    dengan salah satu langganan aktif.
-    """
-    if not subscriptions:
+def promote_matching_ignored(source: str | None = None) -> int:
+    """Promote ignored releases that match subscriptions for their own source."""
+    if source and not any(sub.source == source for sub in subscriptions.values()):
+        return 0
+    if not source and not subscriptions:
         return 0
 
     with db_connect() as db:
-        rows = db.execute("SELECT source, id, title FROM releases WHERE status = 'ignored'").fetchall()
+        if source:
+            rows = db.execute(
+                "SELECT source, id, title FROM releases WHERE status = 'ignored' AND source = ?",
+                (source,),
+            ).fetchall()
+        else:
+            rows = db.execute(
+                "SELECT source, id, title FROM releases WHERE status = 'ignored'"
+            ).fetchall()
         matched = [
             (row["source"], row["id"])
             for row in rows
-            if is_subscribed(row["title"])
+            if is_subscribed(row["source"], row["title"])
         ]
-
         if matched:
             db.executemany(
                 "UPDATE releases SET status = 'pending' WHERE source = ? AND id = ?",
                 matched,
             )
-
     return len(matched)
 
 
@@ -758,7 +821,7 @@ async def handle_new_releases(
         if existing and existing["status"] != "ignored":
             continue
 
-        if is_subscribed(item["title"]):
+        if is_subscribed(source.name, item["title"]):
             log.info("[MATCH:%s] %s", source.name, item["title"])
 
             if existing:
@@ -929,7 +992,13 @@ async def on_message(client: NewAClient, message: MessageEv) -> None:
         await client.send_message(chat, "Haii")
 
       case "/subscribe":
-        reply = subscribe(arg) if arg else "Gunakan: /subscribe <regex>"
+        source_name, pattern = parse_source_argument(arg, default=LEGACY_SOURCE)
+        if source_name is None:
+            reply = "Source tidak valid. Pilih: --anitosho atau --cijanepoi."
+        elif not pattern:
+            reply = "Gunakan: /subscribe [--anitosho|--cijanepoi] <regex>"
+        else:
+            reply = subscribe(source_name, pattern)
         await client.send_message(chat, reply)
 
       case "/unsubscribe":

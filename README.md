@@ -18,3 +18,9 @@ ENABLED_SOURCES=anitosho,cijanepoi
 ```
 
 For example, `ENABLED_SOURCES=anitosho` runs AnimeTosho only. The release database migration assigns existing records to the `anitosho` source and preserves their statuses and saved paste URLs.
+
+## Subscriptions
+
+Subscriptions are isolated per source. Add one with `/subscribe --anitosho <regex>` or `/subscribe --cijanepoi <regex>`. The legacy `/subscribe <regex>` command defaults to AnimeTosho.
+
+`/listsubs` displays globally unique IDs with source prefixes, such as `anito-1` and `cija-1`. Remove a subscription with `/unsubscribe <id>`; no source flag is needed. Existing global subscription files migrate to AnimeTosho, while source-grouped subscription files are migrated to prefixed IDs.
