@@ -271,14 +271,29 @@ def is_subscribed(source: str, title: str) -> bool:
 
 
 def parse_source_argument(arg: str, default: str | None = None) -> tuple[str | None, str]:
-    """Parse optional --<source> prefix while preserving the remaining regex."""
-    if not arg.startswith("--"):
-        return default, arg.strip()
-    parts = arg.split(maxsplit=1)
-    source = parts[0][2:].lower()
-    if source not in SOURCE_ID_PREFIXES:
-        return None, ""
-    return source, parts[1].strip() if len(parts) > 1 else ""
+    """Accept --<source> either before or after a regex with spaces."""
+    parts = arg.strip().split()
+    if not parts:
+        return default, ""
+
+    source_flags = {f"--{name}": name for name in SOURCE_ID_PREFIXES}
+    selected_source = default
+    seen_sources = set()
+    pattern_parts = []
+    for part in parts:
+        flag = part.lower()
+        if flag in source_flags:
+            source = source_flags[flag]
+            if source in seen_sources:
+                return None, ""
+            selected_source = source
+            seen_sources.add(source)
+        elif flag.startswith("--"):
+            return None, ""
+        else:
+            pattern_parts.append(part)
+
+    return selected_source, " ".join(pattern_parts)
 
 
 def find_subscription_id(source: str, pattern: str) -> str | None:
@@ -994,7 +1009,7 @@ async def on_message(client: NewAClient, message: MessageEv) -> None:
       case "/subscribe":
         source_name, pattern = parse_source_argument(arg, default=LEGACY_SOURCE)
         if source_name is None:
-            reply = "Source tidak valid. Pilih: --anitosho atau --cijanepoi."
+            reply = "Source tidak valid. Gunakan --anitosho atau --cijanepoi, di awal atau akhir regex."
         elif not pattern:
             reply = "Gunakan: /subscribe [--anitosho|--cijanepoi] <regex>"
         else:
