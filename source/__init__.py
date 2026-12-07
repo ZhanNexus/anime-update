@@ -30,7 +30,9 @@ def load_sources() -> dict[str, ReleaseSource]:
 
     missing = enabled - sources.keys()
     if missing:
-        raise ValueError(f"Source tidak ditemukan atau tidak diaktifkan: {', '.join(sorted(missing))}")
+        raise ValueError(
+            f"Source tidak ditemukan atau tidak diaktifkan: {', '.join(sorted(missing))}"
+        )
 
     if not sources:
         raise ValueError("Minimal satu source harus aktif melalui ENABLED_SOURCES")

@@ -20,23 +20,24 @@ import asyncio
 import contextlib
 import functools
 import json
-import secrets
 import logging
 import os
 import re
+import secrets
 import sqlite3
-from dataclasses import dataclass
 from collections.abc import Iterator
+from dataclasses import dataclass
 
 import httpx
 from dotenv import find_dotenv, load_dotenv
-from source import load_sources
 from neonize import extract_text
 from neonize.aioze.client import NewAClient
 from neonize.aioze.events import ConnectedEv, MessageEv
 from neonize.ext.interactive_message import ButtonMessage
 from neonize.utils import build_jid
 from rentry_client import RentryClient
+
+from source import load_sources
 
 # =========================================================
 # CONFIG
@@ -51,7 +52,9 @@ logging.basicConfig(
 )
 log = logging.getLogger("anime-bot")
 
-RENTRY_BASE_URL = os.getenv("BASE_PROTOCOL", "https://") + os.getenv("BASE_URL", "rentry.co")
+RENTRY_BASE_URL = os.getenv("BASE_PROTOCOL", "https://") + os.getenv(
+    "BASE_URL", "rentry.co"
+)
 rentry = RentryClient(RENTRY_BASE_URL)
 
 DDL_INTERVAL = 300
@@ -96,6 +99,7 @@ active_sources = {}
 # =========================================================
 
 # Format file: {"items": [{"id": "anito-1", "pattern": "..."}]}
+
 
 @dataclass(slots=True)
 class Subscription:
@@ -161,7 +165,11 @@ def _parse_subscription_id(subscription_id: str) -> tuple[str, str] | None:
     if not separator or not sequence.isdigit():
         return None
     source = next(
-        (name for name, known_prefix in SOURCE_ID_PREFIXES.items() if known_prefix == prefix.lower()),
+        (
+            name
+            for name, known_prefix in SOURCE_ID_PREFIXES.items()
+            if known_prefix == prefix.lower()
+        ),
         None,
     )
     return (source, sequence) if source else None
@@ -195,7 +203,9 @@ def load_subscriptions() -> None:
     if not os.path.exists(SUBSCRIPTIONS_FILE):
         if REGEX_PATTERN:
             try:
-                _add_subscription(LEGACY_SOURCE, REGEX_PATTERN, compile_pattern(REGEX_PATTERN))
+                _add_subscription(
+                    LEGACY_SOURCE, REGEX_PATTERN, compile_pattern(REGEX_PATTERN)
+                )
                 save_subscriptions()
             except (re.error, ValueError) as exc:
                 log.error("RELEASE_REGEX tidak valid: %r (%s)", REGEX_PATTERN, exc)
@@ -210,20 +220,27 @@ def load_subscriptions() -> None:
 
     migrated = False
     if isinstance(data, list):
-        entries = [{"id": None, "source": LEGACY_SOURCE, "pattern": pattern} for pattern in data]
+        entries = [
+            {"id": None, "source": LEGACY_SOURCE, "pattern": pattern}
+            for pattern in data
+        ]
         migrated = True
     elif "sources" in data:
         entries = []
         for source, source_data in data.get("sources", {}).items():
             for item in source_data.get("items", []):
                 old_id = item.get("id")
-                if isinstance(old_id, int) or (isinstance(old_id, str) and old_id.isdigit()):
+                if isinstance(old_id, int) or (
+                    isinstance(old_id, str) and old_id.isdigit()
+                ):
                     old_id = _subscription_id(source, int(old_id))
                 entries.append({**item, "id": old_id, "source": source})
                 if isinstance(old_id, str):
                     parsed = _parse_subscription_id(old_id)
                     if parsed:
-                        next_sub_ids[parsed[0]] = max(next_sub_ids[parsed[0]], int(parsed[1]) + 1)
+                        next_sub_ids[parsed[0]] = max(
+                            next_sub_ids[parsed[0]], int(parsed[1]) + 1
+                        )
         migrated = True
     elif "items" in data:
         entries = []
@@ -232,7 +249,9 @@ def load_subscriptions() -> None:
             source = LEGACY_SOURCE
             if isinstance(old_id, str) and _parse_subscription_id(old_id):
                 source = _parse_subscription_id(old_id)[0]
-            elif isinstance(old_id, int) or (isinstance(old_id, str) and old_id.isdigit()):
+            elif isinstance(old_id, int) or (
+                isinstance(old_id, str) and old_id.isdigit()
+            ):
                 old_id = _subscription_id(source, int(old_id))
             entries.append({**item, "id": old_id, "source": source})
         old_next = data.get("next_id", 1)
@@ -270,7 +289,9 @@ def is_subscribed(source: str, title: str) -> bool:
     )
 
 
-def parse_source_argument(arg: str, default: str | None = None) -> tuple[str | None, str]:
+def parse_source_argument(
+    arg: str, default: str | None = None
+) -> tuple[str | None, str]:
     """Accept --<source> either before or after a regex with spaces."""
     parts = arg.strip().split()
     if not parts:
@@ -325,7 +346,9 @@ def subscribe(source: str, pattern: str) -> str:
 def unsubscribe(arg: str) -> str:
     parsed = _parse_subscription_id(arg.strip())
     if not parsed:
-        return "ID tidak valid. Gunakan ID dari /listsubs, misalnya anito-1 atau cija-1."
+        return (
+            "ID tidak valid. Gunakan ID dari /listsubs, misalnya anito-1 atau cija-1."
+        )
     source, sequence = parsed
     subscription_id = f"{SOURCE_ID_PREFIXES[source]}-{sequence}"
     sub = subscriptions.pop(subscription_id, None)
@@ -342,7 +365,9 @@ def unsubscribe(arg: str) -> str:
 
 def build_listsubs_text() -> str:
     if not subscriptions:
-        return "Belum ada langganan.\nGunakan: /subscribe [--anitosho|--cijanepoi] <regex>"
+        return (
+            "Belum ada langganan.\nGunakan: /subscribe [--anitosho|--cijanepoi] <regex>"
+        )
     lines = ["*Daftar langganan:*", ""]
     for subscription_id, sub in subscriptions.items():
         lines.append(f"{subscription_id} [{sub.source}]. {sub.pattern}")
@@ -363,7 +388,9 @@ def build_unsubscribe_menu() -> ButtonMessage:
     for subscription_id, sub in subscriptions.items():
         menu.add_row(
             title=f"{subscription_id} ({sub.source})",
-            description=sub.pattern if len(sub.pattern) <= 72 else sub.pattern[:69] + "...",
+            description=sub.pattern
+            if len(sub.pattern) <= 72
+            else sub.pattern[:69] + "...",
             id=f"/unsubscribe {subscription_id}",
         )
     return menu
@@ -372,6 +399,7 @@ def build_unsubscribe_menu() -> ButtonMessage:
 # =========================================================
 # DATABASE
 # =========================================================
+
 
 @contextlib.contextmanager
 def db_connect() -> Iterator[sqlite3.Connection]:
@@ -462,7 +490,9 @@ def get_release(source: str, release_id: str) -> sqlite3.Row | None:
         ).fetchone()
 
 
-def add_release(source: str, release_id: str, title: str, description: str | None, status: str) -> None:
+def add_release(
+    source: str, release_id: str, title: str, description: str | None, status: str
+) -> None:
     with db_connect() as db:
         db.execute(
             """
@@ -551,6 +581,7 @@ def promote_matching_ignored(source: str | None = None) -> int:
 # RENTRY
 # =========================================================
 
+
 def md_cell(text: str) -> str:
     """Escape karakter yang merusak sel tabel Markdown."""
     return str(text).replace("|", r"\|")
@@ -586,9 +617,9 @@ def build_rentry_markdown(
     extra = []
 
     # if payload.get("torrent_url"):
-        # extra.append(f"[Torrent]({md_url(payload['torrent_url'])})")
+    # extra.append(f"[Torrent]({md_url(payload['torrent_url'])})")
     # if payload.get("nzb_url"):
-        # extra.append(f"[NZB]({md_url(payload['nzb_url'])})")
+    # extra.append(f"[NZB]({md_url(payload['nzb_url'])})")
     if extra:
         md.append(f"    - **Berkas:** {' | '.join(extra)}")
 
@@ -617,7 +648,9 @@ def build_rentry_markdown(
         ]
 
         for url, language in subtitles.items():
-            md.append(f"| **{md_cell(language)}** | [Download Subtitle]({md_url(url)}) |")
+            md.append(
+                f"| **{md_cell(language)}** | [Download Subtitle]({md_url(url)}) |"
+            )
 
     return "\n".join(md)
 
@@ -650,16 +683,21 @@ async def create_rentry_paste(title: str, text: str) -> str:
 # MESSAGE BUILDER & SENDER
 # =========================================================
 
-def build_message(release: sqlite3.Row, size: str, languages: list[str], rentry_url: str) -> str:
-    return "\n".join([
-        "*Update Anime*",
-        "",
-        f"Judul: {release['title']}",
-        f"Size: {size}",
-        f"Subs: {', '.join(languages) if languages else '-'}",
-        "",
-        f"Link download: {rentry_url}",
-    ])
+
+def build_message(
+    release: sqlite3.Row, size: str, languages: list[str], rentry_url: str
+) -> str:
+    return "\n".join(
+        [
+            "*Update Anime*",
+            "",
+            f"Judul: {release['title']}",
+            f"Size: {size}",
+            f"Subs: {', '.join(languages) if languages else '-'}",
+            "",
+            f"Link download: {rentry_url}",
+        ]
+    )
 
 
 async def download_images(session: httpx.AsyncClient, urls: list[str]) -> list[bytes]:
@@ -706,6 +744,7 @@ async def send_announcement(
 # RELEASE PROCESSOR
 # =========================================================
 
+
 async def process_release(
     client: NewAClient,
     session: httpx.AsyncClient,
@@ -738,7 +777,10 @@ async def process_release(
             subtitles = payload["subtitles"]
             screenshots = payload["screenshots"]
             size = payload["size"]
-            if payload.get("description") is not None and payload["description"] != release["description"]:
+            if (
+                payload.get("description") is not None
+                and payload["description"] != release["description"]
+            ):
                 with db_connect() as db:
                     db.execute(
                         "UPDATE releases SET description = ? WHERE source = ? AND id = ?",
@@ -762,11 +804,15 @@ async def process_release(
             if not rentry_url:
                 rentry_url = await create_rentry_paste(
                     secrets.token_hex(16),
-                    build_rentry_markdown(release, payload, size, languages, subtitles, downloads),
+                    build_rentry_markdown(
+                        release, payload, size, languages, subtitles, downloads
+                    ),
                 )
                 save_rentry_url(source.name, release_id, rentry_url)
 
-            message = build_message(release, size, languages, rentry_url.replace("rentry.co", "zetzz.my.id"))
+            message = build_message(
+                release, size, languages, rentry_url.replace("rentry.co", "zetzz.my.id")
+            )
 
             update_status(source.name, release_id, "sending")
 
@@ -788,6 +834,7 @@ async def process_release(
 # =========================================================
 # RSS WATCHER
 # =========================================================
+
 
 async def rss_watcher(client: NewAClient, session: httpx.AsyncClient, source) -> None:
     log.info("[SOURCE:%s] Watcher started", source.name)
@@ -865,6 +912,7 @@ async def handle_new_releases(
 # PENDING DDL CHECKER
 # =========================================================
 
+
 async def pending_checker(
     client: NewAClient,
     session: httpx.AsyncClient,
@@ -897,11 +945,13 @@ async def pending_checker(
 # NEONIZE EVENTS
 # =========================================================
 
+
 def log_errors(handler):
     """
     neonize menjalankan handler via run_coroutine_threadsafe tanpa membaca
     hasilnya, sehingga exception di handler hilang tanpa jejak.
     """
+
     @functools.wraps(handler)
     async def wrapper(*args, **kwargs):
         try:
@@ -932,7 +982,9 @@ async def on_connected(client: NewAClient, _: ConnectedEv) -> None:
     watchers_started = True
     sources = active_sources
     for source in sources.values():
-        spawn(rss_watcher(client, http_session, source), f"source_{source.name}_watcher")
+        spawn(
+            rss_watcher(client, http_session, source), f"source_{source.name}_watcher"
+        )
     spawn(pending_checker(client, http_session, sources), "pending_checker")
 
 
@@ -951,7 +1003,7 @@ def get_command_text(msg) -> str:
     if native.paramsJSON:
         try:
             return str(json.loads(native.paramsJSON).get("id", ""))
-        except (ValueError, AttributeError):
+        except ValueError, AttributeError:
             return ""
 
     return msg.listResponseMessage.singleSelectReply.selectedRowID
@@ -1003,32 +1055,33 @@ async def on_message(client: NewAClient, message: MessageEv) -> None:
     chat = source.Chat
 
     match command:
-      case "#ping":
-        await client.send_message(chat, "Haii")
+        case "#ping":
+            await client.send_message(chat, "Haii")
 
-      case "/subscribe":
-        source_name, pattern = parse_source_argument(arg, default=LEGACY_SOURCE)
-        if source_name is None:
-            reply = "Source tidak valid. Gunakan --anitosho atau --cijanepoi, di awal atau akhir regex."
-        elif not pattern:
-            reply = "Gunakan: /subscribe [--anitosho|--cijanepoi] <regex>"
-        else:
-            reply = subscribe(source_name, pattern)
-        await client.send_message(chat, reply)
+        case "/subscribe":
+            source_name, pattern = parse_source_argument(arg, default=LEGACY_SOURCE)
+            if source_name is None:
+                reply = "Source tidak valid. Gunakan --anitosho atau --cijanepoi, di awal atau akhir regex."
+            elif not pattern:
+                reply = "Gunakan: /subscribe [--anitosho|--cijanepoi] <regex>"
+            else:
+                reply = subscribe(source_name, pattern)
+            await client.send_message(chat, reply)
 
-      case "/unsubscribe":
-        if arg:
-            await client.send_message(chat, unsubscribe(arg))
-        else:
-            await send_unsubscribe_menu(client, chat)
+        case "/unsubscribe":
+            if arg:
+                await client.send_message(chat, unsubscribe(arg))
+            else:
+                await send_unsubscribe_menu(client, chat)
 
-      case "/listsubs":
-        await client.send_message(chat, build_listsubs_text())
+        case "/listsubs":
+            await client.send_message(chat, build_listsubs_text())
 
 
 # =========================================================
 # MAIN
 # =========================================================
+
 
 def _on_task_done(task: asyncio.Task) -> None:
     background_tasks.discard(task)

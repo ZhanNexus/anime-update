@@ -47,11 +47,13 @@ async def fetch_releases(session: httpx.AsyncClient) -> list[dict[str, str | Non
             continue
 
         seen.add(detail_url)
-        posts.append({
-            "id": detail_url,
-            "title": title,
-            "description": (entry.get("published") or {}).get("$t", ""),
-        })
+        posts.append(
+            {
+                "id": detail_url,
+                "title": title,
+                "description": (entry.get("published") or {}).get("$t", ""),
+            }
+        )
 
     return posts
 
@@ -61,7 +63,9 @@ async def fetch_detail(session: httpx.AsyncClient, release_id: str) -> dict:
     response.raise_for_status()
     soup = _get_soup(response.text)
     title_node = soup.select_one("h1.entry-title")
-    date_node = soup.select_one(".post-times .post-date") or soup.select_one(".post-date.published")
+    date_node = soup.select_one(".post-times .post-date") or soup.select_one(
+        ".post-date.published"
+    )
     body = soup.select_one("#postBody") or soup.select_one(".post-body")
 
     downloads: list[tuple[str, str]] = []
@@ -69,19 +73,25 @@ async def fetch_detail(session: httpx.AsyncClient, release_id: str) -> dict:
     subtitles: dict[str, str] = {}
     resolution_links: dict[str, list[str]] = {}
     if body:
-        for text_node in body.find_all(string=re.compile(r"\b(\d{3,4})\s*p\b", re.I)):
-            resolution_match = re.search(r"\b(\d{3,4})\s*p\b", str(text_node), re.I)
+        for text_node in body.find_all(
+            string=re.compile(r"\b(\d{3,4})\s*p\b", re.IGNORECASE)
+        ):
+            resolution_match = re.search(
+                r"\b(\d{3,4})\s*p\b", str(text_node), re.IGNORECASE
+            )
             if not resolution_match:
                 continue
             resolution = f"{resolution_match.group(1)}p"
             container = text_node.parent
             if not isinstance(container, Tag):
                 continue
-            section = container.parent if isinstance(container.parent, Tag) else container
+            section = (
+                container.parent if isinstance(container.parent, Tag) else container
+            )
             while isinstance(section.parent, Tag) and not re.search(
                 r"Format\s+Mkv\s*\[\s*\d{3,4}\s*p\s*\]",
                 _clean_text(section),
-                re.I,
+                re.IGNORECASE,
             ):
                 section = section.parent
             link_group = section.find_next_sibling()
@@ -101,7 +111,9 @@ async def fetch_detail(session: httpx.AsyncClient, release_id: str) -> dict:
         for resolution, urls in resolution_links.items():
             downloads.extend((resolution, url) for url in urls)
 
-        for text_node in body.find_all(string=re.compile(r"subtitle\s*only", re.I)):
+        for text_node in body.find_all(
+            string=re.compile(r"subtitle\s*only", re.IGNORECASE)
+        ):
             parent = text_node.parent
             container = parent.parent if parent else None
             search_root = container if isinstance(container, Tag) else body
